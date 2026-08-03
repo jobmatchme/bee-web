@@ -337,6 +337,22 @@ test("artifact download returns registered data URI payload", async (t) => {
 	assert.equal(await response.text(), "company,value\n");
 
 	registerArtifact(created.session.id, {
+		id: "artifact-image",
+		referenceId: "ref-image",
+		createdAt: "now",
+		available: true,
+		name: "chart.png",
+		uri: "data:application/octet-stream;base64,iVBORw0KGgo=",
+	});
+	const imageResponse = await fetch(
+		`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(created.session.id)}/artifacts/artifact-image/download`,
+		{ headers: { "x-forwarded-email": "alice@jobmatch.me" } },
+	);
+	assert.equal(imageResponse.status, 200);
+	assert.equal(imageResponse.headers.get("content-type"), "image/png");
+	assert.match(imageResponse.headers.get("content-disposition") ?? "", /^inline;/);
+
+	registerArtifact(created.session.id, {
 		id: "artifact-external",
 		referenceId: "ref-external",
 		createdAt: "now",
