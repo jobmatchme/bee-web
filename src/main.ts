@@ -127,8 +127,13 @@ export async function startWebGatewayFromEnv(configPath?: string): Promise<void>
 						(event: BeeRunEvent) => {
 							for (const dashboardEvent of mapBeeEventToDashboardEvents(event)) {
 								if (dashboardEvent.type === "artifact.created") {
-									gateway.registerArtifact(sessionId, dashboardEvent.artifact);
-									fanout.addArtifact(sessionId, dashboardEvent.artifact);
+									const artifact = {
+										...dashboardEvent.artifact,
+										turnId: dashboardEvent.turnId ?? dashboardEvent.artifact.turnId,
+										createdAt: dashboardEvent.at ?? dashboardEvent.artifact.createdAt,
+									};
+									gateway.registerArtifact(sessionId, artifact);
+									fanout.addArtifact(sessionId, artifact);
 								}
 								fanout.broadcast(sessionId, dashboardEvent.type, dashboardEvent);
 							}

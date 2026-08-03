@@ -6,6 +6,11 @@ type DashboardItemPart =
 	| {
 			kind: "artifactRef";
 			artifactId: string;
+			referenceId?: string;
+			messageId?: string;
+			turnId?: string;
+			createdAt?: string;
+			available?: boolean;
 			blobKey?: string;
 			name?: string;
 			title?: string;
@@ -26,6 +31,11 @@ export interface DashboardRuntimeStatus {
 
 export interface ArtifactMeta {
 	id: string;
+	referenceId: string;
+	messageId?: string;
+	turnId?: string;
+	createdAt: string;
+	available: boolean;
 	blobKey?: string;
 	name?: string;
 	title?: string;
@@ -134,6 +144,7 @@ export function mapBeeEventToDashboardEvents(event: BeeRunEvent): DashboardEvent
 			return mapPartsToDashboardEvents({
 				parts,
 				event,
+				item,
 				messageId: itemId,
 				role,
 				mode: "created",
@@ -165,6 +176,7 @@ export function mapBeeEventToDashboardEvents(event: BeeRunEvent): DashboardEvent
 function mapPartsToDashboardEvents(input: {
 	parts: DashboardItemPart[];
 	event: BeeRunEvent;
+	item?: Record<string, unknown>;
 	messageId?: string;
 	role?: string;
 	mode: "created" | "delta";
@@ -198,25 +210,17 @@ function mapPartsToDashboardEvents(input: {
 		);
 	}
 
-	for (const part of input.parts) {
-		if (part.kind === "artifactRef") {
-			events.push({
-				type: "artifact.created",
-				sessionId: input.event.sessionId,
-				turnId: input.event.turnId,
-				artifact: {
-					id: part.artifactId,
-					blobKey: part.blobKey,
-					name: part.name,
-					title: part.title,
-					mimeType: part.mimeType,
-					uri: part.uri,
-					sizeBytes: part.sizeBytes,
-				},
-				at: input.event.time,
-			});
-		}
+	for (const artifact of getArtifactRefs(input)) {
+		events.push({
+			type: "artifact.created",
+			sessionId: input.event.sessionId,
+			turnId: artifact.turnId,
+			artifact,
+			at: artifact.createdAt,
+		});
+	}
 
+	for (const part of input.parts) {
 		if (part.kind === "status") {
 			events.push({
 				type: "activity.created",
@@ -241,11 +245,124 @@ function mapPartsToDashboardEvents(input: {
 
 		if (part.kind === "json") {
 			const runtime = runtimeValue(part.value);
-			if (runtime) events.push({ type: "runtime.updated", sessionId: input.event.sessionId, turnId: input.event.turnId, runtime, at: input.event.time });
+			if (runtime)
+				events.push({
+					type: "runtime.updated",
+					sessionId: input.event.sessionId,
+					turnId: input.event.turnId,
+					runtime,
+					at: input.event.time,
+				});
 		}
 	}
 
 	return events;
+}
+
+function getArtifactRefs(input: {
+	parts: DashboardItemPart[];
+	event: BeeRunEvent;
+	item?: Record<string, unknown>;
+}): ArtifactMeta[] {
+	const artifacts = new Map<string, ArtifactMeta>();
+	const addArtifact = (artifact: ArtifactMeta) => {
+		const normalized = omitUndefined(artifact);
+		const key = normalized.referenceId;
+		artifacts.set(key, mergeDefined(artifacts.get(key), normalized));
+	};
+	const association = input.item ? getItemArtifactAssociation(input.item) : undefined;
+
+	for (const part of input.parts) {
+		if (part.kind !== "artifactRef") continue;
+		addArtifact({
+			id: part.artifactId,
+			referenceId: part.referenceId ?? association?.referenceId ?? part.artifactId,
+			messageId: part.messageId ?? association?.messageId,
+			turnId: part.turnId ?? association?.turnId ?? input.event.turnId,
+			createdAt: part.createdAt ?? association?.createdAt ?? input.event.time,
+			available: part.available ?? association?.available ?? true,
+			blobKey: part.blobKey,
+			name: part.name,
+			title: part.title,
+			mimeType: part.mimeType,
+			uri: part.uri,
+			sizeBytes: part.sizeBytes,
+		});
+	}
+
+	if (association?.artifactId && association.referenceId && artifacts.size === 0 && input.item) {
+		const metadata = getArtifactMetadata(input.item);
+		addArtifact({
+			...metadata,
+			id: association.artifactId,
+			referenceId: association.referenceId,
+			messageId: association.messageId,
+			turnId: association.turnId ?? input.event.turnId,
+			createdAt: association.createdAt ?? input.event.time,
+			available: association.available ?? true,
+		});
+	}
+
+	return [...artifacts.values()];
+}
+
+function getItemArtifactAssociation(item: Record<string, unknown>): {
+	artifactId?: string;
+	referenceId?: string;
+	messageId?: string;
+	turnId?: string;
+	createdAt?: string;
+	available?: boolean;
+} {
+	const payload = getObjectValue(item.payload);
+	const reference = getObjectValue(payload?.artifactRef) ?? getObjectValue(payload?.reference);
+	const messageId = getFirstString(item.references);
+	return {
+		artifactId: reference ? getStringObjectValue(reference, "artifactId") : undefined,
+		referenceId:
+			(reference ? getStringObjectValue(reference, "referenceId") : undefined) ?? getStringObjectValue(item, "id"),
+		messageId: reference ? (getStringObjectValue(reference, "messageId") ?? messageId) : messageId,
+		turnId: reference ? getStringObjectValue(reference, "turnId") : undefined,
+		createdAt: reference
+			? (getStringObjectValue(reference, "timestamp") ?? getStringObjectValue(reference, "createdAt"))
+			: undefined,
+		available: reference ? getBooleanObjectValue(reference, "available") : undefined,
+	};
+}
+
+function getArtifactMetadata(item: Record<string, unknown>): Partial<ArtifactMeta> {
+	const payload = getObjectValue(item.payload);
+	const artifact = getObjectValue(payload?.artifact) ?? payload ?? item;
+	return omitUndefined({
+		blobKey: getStringObjectValue(artifact, "blobKey"),
+		name: getStringObjectValue(artifact, "name"),
+		title: getStringObjectValue(artifact, "title"),
+		mimeType: getStringObjectValue(artifact, "mimeType"),
+		uri: getStringObjectValue(artifact, "uri"),
+		sizeBytes: getNumberObjectValue(artifact, "sizeBytes"),
+	});
+}
+
+function omitUndefined<T extends object>(value: T): T {
+	const result = {} as Record<string, unknown>;
+	for (const [key, item] of Object.entries(value)) {
+		if (item !== undefined) result[key] = item;
+	}
+	return result as T;
+}
+
+function mergeDefined<T extends object>(previous: T | undefined, next: T): T {
+	if (!previous) return next;
+	const merged = { ...previous } as Record<string, unknown>;
+	for (const [key, value] of Object.entries(next)) {
+		if (key === "available" && merged[key] === true && value === false) continue;
+		if (value !== undefined) merged[key] = value;
+	}
+	return merged as T;
+}
+
+function getFirstString(value: unknown): string | undefined {
+	return Array.isArray(value) && typeof value[0] === "string" ? value[0] : undefined;
 }
 
 function getPayloadObject(payload: unknown, key: string): Record<string, unknown> | undefined {
@@ -294,6 +411,11 @@ function getItemParts(value: unknown): DashboardItemPart[] {
 				parts.push({
 					kind,
 					artifactId,
+					referenceId: getStringObjectValue(part, "referenceId"),
+					messageId: getStringObjectValue(part, "messageId"),
+					turnId: getStringObjectValue(part, "turnId"),
+					createdAt: getStringObjectValue(part, "createdAt") ?? getStringObjectValue(part, "timestamp"),
+					available: getBooleanObjectValue(part, "available"),
 					blobKey: getStringObjectValue(part, "blobKey"),
 					name: getStringObjectValue(part, "name"),
 					title: getStringObjectValue(part, "title"),
@@ -320,13 +442,20 @@ function getNumberObjectValue(object: Record<string, unknown>, key: string): num
 	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function getBooleanObjectValue(object: Record<string, unknown>, key: string): boolean | undefined {
+	const value = object[key];
+	return typeof value === "boolean" ? value : undefined;
+}
+
 function runtimeValue(value: unknown): DashboardRuntimeStatus | undefined {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
 	const record = value as Record<string, unknown>;
 	if (record.type !== "runtime") return undefined;
 	const usage = getObjectValue(record.usage);
 	const modelValue = getObjectValue(record.model);
-	const model = modelValue ? { provider: getStringObjectValue(modelValue, "provider"), id: getStringObjectValue(modelValue, "id") } : undefined;
+	const model = modelValue
+		? { provider: getStringObjectValue(modelValue, "provider"), id: getStringObjectValue(modelValue, "id") }
+		: undefined;
 	const runtime = {
 		model: model && (model.provider || model.id) ? model : undefined,
 		contextTokens: usage && getNumberObjectValue(usage, "contextTokens"),
@@ -338,7 +467,7 @@ function runtimeValue(value: unknown): DashboardRuntimeStatus | undefined {
 }
 
 function getObjectValue(value: unknown): Record<string, unknown> | undefined {
-	return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
 function getLevelValue(value: unknown): "info" | "warning" | "error" | undefined {
