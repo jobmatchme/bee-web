@@ -160,6 +160,10 @@ function extensionForMimeType(mimeType?: string): string {
 	if (mimeType === "application/json") return ".json";
 	if (mimeType === "text/html") return ".html";
 	if (mimeType === "application/pdf") return ".pdf";
+	if (mimeType === "image/png") return ".png";
+	if (mimeType === "image/jpeg") return ".jpg";
+	if (mimeType === "image/gif") return ".gif";
+	if (mimeType === "image/webp") return ".webp";
 	return "";
 }
 
@@ -169,10 +173,36 @@ function artifactFilename(artifact: RegisteredArtifact): string {
 	return extname(filename) ? filename : `${filename}${extensionForMimeType(artifact.mimeType)}`;
 }
 
+function artifactContentType(artifact: RegisteredArtifact): string {
+	if (artifact.mimeType && artifact.mimeType !== "application/octet-stream") return artifact.mimeType;
+	switch (extname(artifactFilename(artifact)).toLowerCase()) {
+		case ".png":
+			return "image/png";
+		case ".jpg":
+		case ".jpeg":
+			return "image/jpeg";
+		case ".gif":
+			return "image/gif";
+		case ".webp":
+			return "image/webp";
+		case ".svg":
+			return "image/svg+xml";
+		case ".csv":
+			return "text/csv";
+		case ".json":
+			return "application/json";
+		case ".pdf":
+			return "application/pdf";
+		default:
+			return artifact.mimeType || "application/octet-stream";
+	}
+}
+
 function attachmentHeaders(artifact: RegisteredArtifact, contentLength?: number): Record<string, string | number> {
+	const contentType = artifactContentType(artifact);
 	return {
-		"content-type": artifact.mimeType || "application/octet-stream",
-		"content-disposition": `attachment; filename="${artifactFilename(artifact).replace(/"/g, "")}"`,
+		"content-type": contentType,
+		"content-disposition": `${contentType.startsWith("image/") ? "inline" : "attachment"}; filename="${artifactFilename(artifact).replace(/"/g, "")}"`,
 		...(contentLength !== undefined ? { "content-length": contentLength } : {}),
 	};
 }
