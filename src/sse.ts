@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import type { IncomingMessage, ServerResponse } from "http";
+import type { ArtifactMeta } from "./event-mapper.js";
 
 export interface SseClient {
 	id: string;
@@ -15,7 +16,7 @@ export interface LiveSnapshot {
 	activeTurn?: { turnId: string; actorEmail: string; text: string; startedAt: string };
 	queuedMessages: Array<{ turnId: string; actorEmail: string; text: string }>;
 	events: unknown[];
-	artifacts: unknown[];
+	artifacts: ArtifactMeta[];
 }
 
 export interface SseFanoutOptions {
@@ -39,6 +40,15 @@ export function writeSseEvent(res: ServerResponse, type: string, data: unknown):
 
 export function writeSseComment(res: ServerResponse, comment: string): void {
 	res.write(`: ${comment}\n\n`);
+}
+
+function mergeArtifact(previous: ArtifactMeta, next: ArtifactMeta): ArtifactMeta {
+	const merged = { ...previous };
+	for (const [key, value] of Object.entries(next)) {
+		if (key === "available" && merged.available && value === false) continue;
+		if (value !== undefined) (merged as Record<string, unknown>)[key] = value;
+	}
+	return merged;
 }
 
 export class SseFanout {
@@ -130,9 +140,14 @@ export class SseFanout {
 		this.broadcastSnapshot(sessionId);
 	}
 
-	addArtifact(sessionId: string, artifact: unknown): void {
+	addArtifact(sessionId: string, artifact: ArtifactMeta): void {
 		const snapshot = this.getSnapshot(sessionId);
-		snapshot.artifacts.push(artifact);
+		const index = snapshot.artifacts.findIndex((item) => item.referenceId === artifact.referenceId);
+		if (index >= 0) {
+			snapshot.artifacts[index] = mergeArtifact(snapshot.artifacts[index]!, artifact);
+		} else {
+			snapshot.artifacts.push(artifact);
+		}
 		this.broadcastSnapshot(sessionId);
 	}
 

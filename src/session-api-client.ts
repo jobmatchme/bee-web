@@ -14,14 +14,57 @@ export interface SharedDeskSessionApiOptions {
 	bearerToken?: string;
 }
 
+export interface SharedDeskArtifactRecord {
+	artifactId: string;
+	blobKey?: string;
+	name?: string;
+	title?: string;
+	mimeType?: string;
+	uri?: string;
+	sizeBytes?: number;
+}
+
+export interface SharedDeskUnreferencedArtifact {
+	artifact: SharedDeskArtifactRegistryEntry;
+	available: boolean;
+}
+
+export interface SharedDeskArtifactRef {
+	referenceId: string;
+	artifactId: string;
+	turnId?: string;
+	messageId?: string;
+	timestamp?: string;
+	available?: boolean;
+	artifact?: SharedDeskArtifactRecord;
+}
+
+export interface SharedDeskArtifactRegistryEntry extends SharedDeskArtifactRecord {
+	sessionId: string;
+	blobKey: string;
+	createdAt: string;
+	createdByTurnId: string;
+}
+
+export interface SharedDeskLegacyArtifact extends SharedDeskArtifactRecord {
+	runId: string;
+	sessionId: string;
+	blobKey: string;
+}
+
 export interface SharedDeskSessionDetail {
 	sessionId: string;
 	conversationId?: string;
-	metadata?: { routeId?: string; createdAt?: string };
+	metadata?: { routeId?: string; createdAt?: string; archivedAt?: string | null };
 	owner: string;
 	collaborators?: string[];
 	role?: string;
 	permissions?: Record<string, boolean>;
+	context?: unknown[];
+	artifactRegistry?: SharedDeskArtifactRegistryEntry[];
+	artifactRefs?: SharedDeskArtifactRef[];
+	unreferencedArtifacts?: SharedDeskUnreferencedArtifact[];
+	legacyArtifacts?: SharedDeskLegacyArtifact[];
 }
 
 export interface SharedDeskSessionCapabilities {

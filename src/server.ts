@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "http";
 import { createServer } from "http";
 import { basename, extname, join, resolve } from "path";
 import { DEFAULT_EMAIL_HEADERS, deriveUserKeyFromEmail, getAuthenticatedWebUser } from "./auth.js";
+import type { ArtifactMeta } from "./event-mapper.js";
 import { createWebSession, findRoute, toPublicRoute } from "./router.js";
 import { SessionApiError, type SharedDeskSessionApi, toWebSessionRecord } from "./session-api-client.js";
 import { SseFanout } from "./sse.js";
@@ -28,16 +29,7 @@ interface CollaboratorsBody {
 	collaborators?: string[];
 }
 
-export interface RegisteredArtifact {
-	id: string;
-	blobKey?: string;
-	name?: string;
-	title?: string;
-	mimeType?: string;
-	uri?: string;
-	sizeBytes?: number;
-	createdAt?: string;
-}
+export interface RegisteredArtifact extends ArtifactMeta {}
 
 export interface WebMessageRequest {
 	sessionId: string;
@@ -298,7 +290,13 @@ export function createWebGatewayServer(config: WebGatewayConfig, options: Create
 	const artifactKey = (sessionId: string, artifactId: string) => `${sessionId}\0${artifactId}`;
 	const registerArtifact = (sessionId: string, artifact: RegisteredArtifact): void => {
 		const key = artifactKey(sessionId, artifact.id);
-		artifacts.set(key, { ...artifacts.get(key), ...artifact });
+		const previous = artifacts.get(key);
+		const merged: RegisteredArtifact = previous ? { ...previous } : { ...artifact };
+		for (const [field, value] of Object.entries(artifact)) {
+			if (field === "available" && previous?.available && value === false) continue;
+			if (value !== undefined) (merged as unknown as Record<string, unknown>)[field] = value;
+		}
+		artifacts.set(key, merged);
 	};
 	const requireSession = async (sessionId: string, req: IncomingMessage) => {
 		const user = requireAuthenticatedUser(config, req);
@@ -590,7 +588,8 @@ export function createWebGatewayServer(config: WebGatewayConfig, options: Create
 						await options.sessionApi.archiveSession(sessionEndpoint.sessionId, access.user.email);
 					} else {
 						sessions.delete(sessionEndpoint.sessionId);
-						for (const key of artifacts.keys()) if (key.startsWith(`${sessionEndpoint.sessionId}\0`)) artifacts.delete(key);
+						for (const key of artifacts.keys())
+							if (key.startsWith(`${sessionEndpoint.sessionId}\0`)) artifacts.delete(key);
 					}
 					fanout.closeSession(sessionEndpoint.sessionId);
 					sendJson(res, 202, { archived: true });
